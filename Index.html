@@ -1,0 +1,219 @@
+import math
+import sys
+import pygame
+
+# ---------------------------------------------------------------- setup
+pygame.init()
+
+TILE = 40
+FPS = 60
+COLS, ROWS = 25, 15
+WIDTH, HEIGHT = COLS * TILE, ROWS * TILE
+
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("Mini Adventure")
+clock = pygame.time.Clock()
+font = pygame.font.SysFont("consolas", 18)
+big_font = pygame.font.SysFont("consolas", 40, bold=True)
+
+# ---------------------------------------------------------------- map
+#  # wall   . floor   P player   N npc   K key   D door   G goal
+MAP = [
+    "#########################",
+    "#.......................#",
+    "#..P....................#",
+    "#.......................#",
+    "#.......N...............#",
+    "#.......................#",
+    "#...K...................#",
+    "#.......................#",
+    "#...............#########",
+    "#...............#.......#",
+    "#...............D..G....#",
+    "#...............#.......#",
+    "#...............#.......#",
+    "#...............#########",
+    "#########################",
+]
+
+# ---------------------------------------------------------------- colors
+BG       = (58, 68, 88)
+GRID     = (48, 56, 74)
+WALL_C   = (32, 34, 46)
+PLAYER_C = (95, 175, 245)
+NPC_C    = (245, 195, 85)
+KEY_C    = (250, 225, 100)
+DOOR_C   = (175, 115, 65)
+GOAL_C   = (110, 235, 140)
+TEXT_C   = (240, 244, 250)
+BOX_C    = (20, 22, 32)
+DIM_C    = (160, 172, 195)
+
+# ---------------------------------------------------------------- world
+walls = []
+player_start = npc_start = key_start = door_start = goal_start = None
+
+for r, row in enumerate(MAP):
+    for c, ch in enumerate(row):
+        x, y = c * TILE, r * TILE
+        if ch == "#":
+            walls.append(pygame.Rect(x, y, TILE, TILE))
+        elif ch == "P":
+            player_start = (x, y)
+        elif ch == "N":
+            npc_start = (x, y)
+        elif ch == "K":
+            key_start = (x, y)
+        elif ch == "D":
+            door_start = (x, y)
+        elif ch == "G":
+            goal_start = (x, y)
+
+PAD = 6
+player    = pygame.Rect(player_start[0] + PAD, player_start[1] + PAD, TILE - 2 * PAD, TILE - 2 * PAD)
+npc_rect  = pygame.Rect(npc_start[0] + PAD, npc_start[1] + PAD, TILE - 2 * PAD, TILE - 2 * PAD)
+key_rect  = pygame.Rect(key_start[0] + 12, key_start[1] + 12, TILE - 24, TILE - 24)
+door_rect = pygame.Rect(door_start[0], door_start[1], TILE, TILE)
+goal_rect = pygame.Rect(goal_start[0] + 4, goal_start[1] + 4, TILE - 8, TILE - 8)
+
+walls.append(door_rect)          # the door starts closed, so it blocks
+
+has_key = False
+door_open = False
+won = False
+dialogue = None
+SPEED = 230                       # pixels per second
+
+
+def dist(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def move(rect, dx, dy):
+    """Move a rect one axis at a time and push it out of any wall it hits."""
+    rect.x += dx
+    for w in walls:
+        if rect.colliderect(w):
+            if dx > 0:
+                rect.right = w.left
+            elif dx < 0:
+                rect.left = w.right
+
+    rect.y += dy
+    for w in walls:
+        if rect.colliderect(w):
+            if dy > 0:
+                rect.bottom = w.top
+            elif dy < 0:
+                rect.top = w.bottom
+
+
+# ---------------------------------------------------------------- loop
+running = True
+while running:
+    dt = min(clock.tick(FPS) / 1000.0, 0.05)
+
+    near_npc  = dist(player.center, npc_rect.center) < 70
+    near_door = (not door_open) and dist(player.center, door_rect.center) < 55
+
+    # ---- input
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+        elif event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                running = False
+            elif won:
+                running = False
+            elif event.key in (pygame.K_e, pygame.K_SPACE, pygame.K_RETURN):
+                if dialogue:
+                    dialogue = None
+                elif near_npc:
+                    dialogue = (
+                        "Old Man",
+                        "The exit is locked. Find the key in the west, then head east.",
+                    )
+
+    # ---- update
+    if not dialogue and not won:
+        keys = pygame.key.get_pressed()
+        dx = (keys[pygame.K_RIGHT] or keys[pygame.K_d]) - (keys[pygame.K_LEFT] or keys[pygame.K_a])
+        dy = (keys[pygame.K_DOWN] or keys[pygame.K_s]) - (keys[pygame.K_UP] or keys[pygame.K_w])
+
+        if dx and dy:                 # normalize diagonals
+            dx *= 0.7071
+            dy *= 0.7071
+
+        move(player, dx * SPEED * dt, dy * SPEED * dt)
+
+        # pick up the key
+        if not has_key and player.colliderect(key_rect):
+            has_key = True
+
+        # open the door when standing next to it with the key
+        if near_door and has_key:
+            door_open = True
+            walls.remove(door_rect)
+
+        # reach the goal
+        if not won and player.colliderect(goal_rect):
+            won = True
+
+    # ---- draw
+    screen.fill(BG)
+    for c in range(COLS + 1):
+        pygame.draw.line(screen, GRID, (c * TILE, 0), (c * TILE, HEIGHT))
+    for r in range(ROWS + 1):
+        pygame.draw.line(screen, GRID, (0, r * TILE), (WIDTH, r * TILE))
+
+    for w in walls:
+        pygame.draw.rect(screen, WALL_C, w)
+
+    pygame.draw.rect(screen, GOAL_C, goal_rect, border_radius=8)
+
+    if not door_open:
+        pygame.draw.rect(screen, DOOR_C, door_rect, border_radius=4)
+        pygame.draw.circle(screen, (90, 60, 30), door_rect.center, 5)
+
+    if not has_key:
+        pygame.draw.circle(screen, KEY_C, key_rect.center, 9)
+        pygame.draw.circle(screen, BG, key_rect.center, 4)
+
+    pygame.draw.rect(screen, NPC_C, npc_rect, border_radius=8)
+    pygame.draw.rect(screen, PLAYER_C, player, border_radius=10)
+
+    # ---- HUD
+    screen.blit(font.render(f"Key: {'YES' if has_key else 'no'}", True, TEXT_C), (14, 12))
+    screen.blit(font.render("WASD / arrows to move     E to talk", True, DIM_C), (14, 36))
+
+    if near_npc and not dialogue and not won:
+        p = font.render("[E] Talk", True, TEXT_C)
+        screen.blit(p, p.get_rect(midbottom=(npc_rect.centerx, npc_rect.top - 4)))
+
+    if near_door and not has_key and not won:
+        m = font.render("Locked - you need a key", True, (255, 150, 150))
+        screen.blit(m, m.get_rect(midbottom=(door_rect.centerx, door_rect.top - 4)))
+
+    # ---- dialogue box
+    if dialogue:
+        box = pygame.Rect(40, HEIGHT - 130, WIDTH - 80, 100)
+        pygame.draw.rect(screen, BOX_C, box, border_radius=10)
+        pygame.draw.rect(screen, (90, 100, 130), box, 2, border_radius=10)
+        speaker, text = dialogue
+        screen.blit(font.render(speaker, True, NPC_C), (box.x + 16, box.y + 12))
+        screen.blit(font.render(text, True, TEXT_C), (box.x + 16, box.y + 46))
+
+    # ---- win screen
+    if won:
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 170))
+        screen.blit(overlay, (0, 0))
+        t1 = big_font.render("YOU ESCAPED!", True, GOAL_C)
+        t2 = font.render("press any key to quit", True, TEXT_C)
+        screen.blit(t1, t1.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 20)))
+        screen.blit(t2, t2.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 30)))
+
+    pygame.display.flip()
+
+pygame.quit()
+sys.exit()
